@@ -62,10 +62,11 @@ alter table public.hosts
   add column if not exists updated_at timestamptz default now();
 
 create or replace function public.join_room_by_invite(p_invite_token uuid,p_display_name text)
-returns table(out_room_id uuid,out_room_name text,out_room_status text,out_member_role text)
+returns table(room_id uuid,room_name text,room_status text,member_role text)
 language plpgsql security definer
 set search_path = pg_catalog, auth
 as $$
+#variable_conflict use_column
 declare
   v_user uuid;
   v_room public.rooms%rowtype;
@@ -97,10 +98,10 @@ begin
   on conflict (room_id,user_id)
   do update set nickname=excluded.nickname,joined_at=now();
 
-  out_room_id := v_room.id;
-  out_room_name := v_room.name;
-  out_room_status := v_room.status;
-  out_member_role := v_role;
+  room_id := v_room.id;
+  room_name := v_room.name;
+  room_status := v_room.status;
+  member_role := v_role;
   return next;
 end;
 $$;
