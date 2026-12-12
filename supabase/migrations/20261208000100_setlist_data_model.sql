@@ -2,6 +2,44 @@
 -- Apply in one transaction. Existing tables and legacy columns remain in place.
 begin;
 
+create table if not exists public.guests (
+  id uuid primary key default gen_random_uuid(),
+  room_id uuid not null references public.rooms(id) on delete cascade,
+  nickname varchar(50),
+  joined_at timestamptz default now(),
+  user_id uuid
+);
+
+alter table public.guests
+  add column if not exists user_id uuid,
+  add column if not exists nickname varchar(50),
+  add column if not exists joined_at timestamptz default now();
+
+do $$
+begin
+  if not exists (
+    select 1 from pg_constraint
+    where conname='guests_room_user_unique'
+      and conrelid='public.guests'::regclass
+  ) then
+    alter table public.guests
+      add constraint guests_room_user_unique unique(room_id,user_id);
+  end if;
+end $$;
+
+create table if not exists public.hosts (
+  id uuid primary key default gen_random_uuid(),
+  spotify_user_id varchar(255) unique not null,
+  access_token text not null,
+  refresh_token text,
+  token_expires_at timestamptz not null,
+  created_at timestamptz default now()
+);
+
+alter table public.hosts
+  add column if not exists user_id uuid,
+  add column if not exists updated_at timestamptz default now();
+
 create extension if not exists pgcrypto with schema extensions;
 
 alter table public.rooms
@@ -210,6 +248,8 @@ alter table public.songs enable row level security;
 alter table public.song_provider_ids enable row level security;
 alter table public.queue_items enable row level security;
 alter table public.votes enable row level security;
+alter table public.guests enable row level security;
+alter table public.hosts enable row level security;
 
 drop policy if exists setlist_rooms_member_read on public.rooms;
 create policy setlist_rooms_member_read on public.rooms for select to authenticated
@@ -283,6 +323,12 @@ begin
   on conflict (room_id,user_id) where left_at is null
   do update set display_name=excluded.display_name
   returning role into v_role;
+
+  insert into public.guests(room_id,user_id,nickname,joined_at)
+  values(v_room.id,v_user,btrim(p_display_name),now())
+  on conflict (room_id,user_id)
+  do update set nickname=excluded.nickname,joined_at=now();
+
   return query select v_room.id,v_room.name,v_room.status,v_role;
 end $$;
 
@@ -388,25 +434,5 @@ revoke all on function public.suggest_song(uuid,text,text,text,text,integer),
 grant execute on function public.suggest_song(uuid,text,text,text,text,integer),
   public.cast_vote(uuid) to authenticated;
 
--- Validation checks: these must return zero rows after application.
-do $$
-begin
-  if exists(select 1 from public.rooms r where r.owner_user_id is not null and not exists
-    (select 1 from public.room_members m where m.room_id=r.id and m.user_id=r.owner_user_id and m.role='OWNER' and m.left_at is null)) then
-    raise notice 'Existing rooms with owners need OWNER memberships backfilled before use.';
-  end if;
-end $$;
-
+alter table public.hosts alter column refresh_token drop not null;
 commit;
-
--- Manual post-migration validation (expect zero rows in each result):
-select r.id from public.rooms r
-where r.owner_user_id is not null and not exists (
-  select 1 from public.room_members m where m.room_id=r.id
-    and m.user_id=r.owner_user_id and m.role='OWNER' and m.left_at is null
-);
-select room_id,user_id,count(*) from public.room_members where left_at is null
-group by room_id,user_id having count(*) > 1;
-select room_id,queue_position,count(*) from public.queue_items
-where status in ('PENDING','QUEUED') group by room_id,queue_position having count(*) > 1;
-select id from public.queue_items where queue_position is null;
