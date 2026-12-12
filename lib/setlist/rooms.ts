@@ -3,6 +3,14 @@ import { createClient } from '@/lib/superbase/client'
 export type RoomStatus = 'active' | 'closed'
 export type RoomRole = 'owner' | 'participant'
 
+type DatabaseRoomRole = 'OWNER' | 'MEMBER'
+
+export function normalizeRoomRole(role: DatabaseRoomRole | string | null | undefined): RoomRole | null {
+  if (role === 'OWNER') return 'owner'
+  if (role === 'MEMBER') return 'participant'
+  return null
+}
+
 export type RoomRecord = {
   id: string
   name: string
@@ -44,7 +52,17 @@ export async function createRoom(name: string, displayName: string) {
     p_display_name: displayName.trim(),
   })
 
-  if (error) throwRoomError(error.message)
+  if (error) {
+    const rpcError = error as typeof error & { status?: number }
+    console.error('create_room RPC failed', {
+      message: rpcError.message,
+      code: rpcError.code,
+      details: rpcError.details,
+      hint: rpcError.hint,
+      status: rpcError.status,
+    })
+    throwRoomError(error.message)
+  }
 
   const result = Array.isArray(data) ? data[0] : data
   if (!result?.room_id || !result?.invite_token) {
@@ -93,12 +111,14 @@ export async function joinRoomByInvite(inviteToken: string, displayName: string)
 
   const result = Array.isArray(data) ? data[0] : data
   if (!result?.room_id) throw new Error('The room could not be opened. Please try again.')
+  const role = normalizeRoomRole(result.member_role)
+  if (!role) throw new Error('The room returned an invalid membership role. Please try again.')
 
   return {
     roomId: result.room_id as string,
     roomName: result.room_name as string,
     status: result.room_status as RoomStatus,
-    role: result.member_role as RoomRole,
+    role,
     userId,
   }
 }
@@ -115,6 +135,7 @@ export async function loadRoomView(roomId: string) {
       .from('room_members')
       .select('room_id,user_id,display_name,role,joined_at')
       .eq('room_id', roomId)
+      .is('left_at', null)
       .order('joined_at', { ascending: true }),
   ])
 
@@ -124,7 +145,10 @@ export async function loadRoomView(roomId: string) {
 
   return {
     room: roomResult.data as RoomRecord,
-    members: (membersResult.data ?? []) as RoomMember[],
+    members: (membersResult.data ?? []).flatMap((member) => {
+      const role = normalizeRoomRole(member.role)
+      return role ? [{ ...member, role } as RoomMember] : []
+    }),
   }
 }
 
@@ -134,10 +158,14 @@ export async function loadRoomMembers(roomId: string) {
     .from('room_members')
     .select('room_id,user_id,display_name,role,joined_at')
     .eq('room_id', roomId)
+    .is('left_at', null)
     .order('joined_at', { ascending: true })
 
   if (error) throw new Error('The participant list could not be refreshed.')
-  return (data ?? []) as RoomMember[]
+  return (data ?? []).flatMap((member) => {
+    const role = normalizeRoomRole(member.role)
+    return role ? [{ ...member, role } as RoomMember] : []
+  })
 }
 
 export async function closeRoom(roomId: string) {

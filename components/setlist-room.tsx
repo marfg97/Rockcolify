@@ -13,6 +13,7 @@ import {
   leaveRoom,
   loadRoomMembers,
   loadRoomView,
+  normalizeRoomRole,
   type RoomMember,
   type RoomRecord,
   type RoomStatus,
@@ -103,7 +104,10 @@ export function SetlistRoom({ inviteToken, initialDisplayName }: SetlistRoomProp
         'postgres_changes',
         { event: 'INSERT', schema: 'public', table: 'room_members', filter: `room_id=eq.${room.id}` },
         (payload) => {
-          const member = payload.new as RoomMember
+          const rawMember = payload.new as RoomMember & { left_at?: string | null }
+          const role = normalizeRoomRole(rawMember.role)
+          if (!role || rawMember.left_at) return
+          const member = { ...rawMember, role }
           setMembers((current) => current.some((item) => item.user_id === member.user_id)
             ? current
             : [...current, member].sort((a, b) => a.joined_at.localeCompare(b.joined_at)))

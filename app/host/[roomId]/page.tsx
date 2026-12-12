@@ -1,5 +1,6 @@
 import { notFound, redirect } from 'next/navigation'
 import { createClient } from '@/lib/superbase/server'
+import { normalizeRoomRole } from '@/lib/setlist/rooms'
 
 type HostPageProps = {
   params: Promise<{ roomId: string }>
@@ -19,7 +20,7 @@ export default async function HostPage({ params }: HostPageProps) {
 
   const { data: room } = await supabase
     .from('rooms')
-    .select('id,invite_token')
+    .select('id,invite_token,owner_user_id')
     .eq('id', roomId)
     .maybeSingle()
 
@@ -30,9 +31,10 @@ export default async function HostPage({ params }: HostPageProps) {
     .select('role')
     .eq('room_id', room.id)
     .eq('user_id', user.id)
+    .is('left_at', null)
     .maybeSingle()
 
-  if (membership?.role !== 'owner') notFound()
+  if (room.owner_user_id !== user.id || normalizeRoomRole(membership?.role) !== 'owner') notFound()
 
   redirect(`/room/${room.invite_token}`)
    }

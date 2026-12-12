@@ -1,6 +1,6 @@
 import { SetlistHome } from '@/components/setlist-home'
 import { createClient } from '@/lib/superbase/server'
-import type { RoomRole, RoomStatus } from '@/lib/setlist/rooms'
+import { normalizeRoomRole, type RoomRole, type RoomStatus } from '@/lib/setlist/rooms'
 
 type RoomRow = {
   id: string
@@ -32,15 +32,18 @@ export default async function Page() {
       supabase
         .from('room_members')
         .select('room_id,role')
-        .eq('user_id', user.id),
+        .eq('user_id', user.id)
+        .is('left_at', null),
     ])
 
     if (roomsResult.error || membershipsResult.error) {
       roomLoadFailed = true
     } else {
-      const roles = new Map<string, RoomRole>(
-        (membershipsResult.data ?? []).map((membership) => [membership.room_id, membership.role as RoomRole]),
-      )
+      const roles = new Map<string, RoomRole>()
+      for (const membership of membershipsResult.data ?? []) {
+        const role = normalizeRoomRole(membership.role)
+        if (role) roles.set(membership.room_id, role)
+      }
       rooms = ((roomsResult.data ?? []) as RoomRow[])
         .map((room) => ({ ...room, role: roles.get(room.id) }))
         .filter((room): room is RoomRow & { role: RoomRole } => Boolean(room.role))
