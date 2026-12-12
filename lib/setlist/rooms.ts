@@ -15,6 +15,7 @@ export type RoomRecord = {
   id: string
   name: string
   invite_token: string
+  code?: string | null
   owner_id: string
   status: RoomStatus
   created_at: string
@@ -46,33 +47,25 @@ function throwRoomError(message: string): never {
 }
 
 export async function createRoom(name: string, displayName: string) {
-  const supabase = createClient()
-  const { data, error } = await supabase.rpc('create_room', {
-    p_name: name.trim(),
-    p_display_name: displayName.trim(),
+  const response = await fetch('/api/rooms/create', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ name: name.trim(), displayName: displayName.trim() }),
   })
 
-  if (error) {
-    const rpcError = error as typeof error & { status?: number }
-    console.error('create_room RPC failed', {
-      message: rpcError.message,
-      code: rpcError.code,
-      details: rpcError.details,
-      hint: rpcError.hint,
-      status: rpcError.status,
-    })
-    throwRoomError(error.message)
+  const result = await response.json().catch(() => null) as
+    | { roomId?: string; inviteToken?: string; error?: string }
+    | null
+
+  if (!response.ok) {
+    throw new Error(result?.error || 'We could not create the room. Please try again.')
   }
 
-  const result = Array.isArray(data) ? data[0] : data
-  if (!result?.room_id || !result?.invite_token) {
+  if (!result?.roomId || !result?.inviteToken) {
     throw new Error('Room setup is incomplete. Please try again.')
   }
 
-  return {
-    roomId: result.room_id as string,
-    inviteToken: result.invite_token as string,
-  }
+  return { roomId: result.roomId, inviteToken: result.inviteToken }
 }
 
 const INVITE_TOKEN_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
@@ -97,7 +90,10 @@ export async function joinRoomByInvite(inviteToken: string, displayName: string)
     const { data, error } = await supabase.auth.signInAnonymously({
       options: { data: { display_name: displayName.trim() } },
     })
-    if (error) throwRoomError(error.message)
+    if (error) {
+      console.error('Anonymous sign-in failed', error)
+      throw new Error(error.message || 'Guest access is unavailable. Enable Anonymous Sign-In in Supabase Auth.')
+    }
     userId = data.user?.id
   }
 
@@ -107,7 +103,21 @@ export async function joinRoomByInvite(inviteToken: string, displayName: string)
     p_invite_token: inviteToken,
     p_display_name: displayName.trim(),
   })
-  if (error) throwRoomError(error.message)
+  if (error) {
+    const rpcError = error as typeof error & { message?: string; code?: string; details?: string; hint?: string }
+    const diagnostic = JSON.stringify({
+      message: rpcError.message,
+      code: rpcError.code,
+      details: rpcError.details,
+      hint: rpcError.hint,
+    })
+
+    console.error(`join_room_by_invite RPC failed ${diagnostic}`)
+
+    const readableMessage = rpcError.message
+      || (rpcError.code ? `Room RPC error (${rpcError.code})` : 'We could not join that room.')
+    throw new Error(readableMessage)
+  }
 
   const result = Array.isArray(data) ? data[0] : data
   if (!result?.room_id) throw new Error('The room could not be opened. Please try again.')
@@ -128,7 +138,7 @@ export async function loadRoomView(roomId: string) {
   const [roomResult, membersResult] = await Promise.all([
     supabase
       .from('rooms')
-      .select('id,name,invite_token,owner_id,status,created_at,closed_at')
+      .select('id,name,invite_token,code,owner_id,status,created_at,closed_at')
       .eq('id', roomId)
       .maybeSingle(),
     supabase

@@ -1,0 +1,12 @@
+{
+    "sqltools.connections": [
+        {
+            "ssh": "Disabled",
+            "previewLimit": 50,
+            "server": "localhost",
+            "driver": "PostgreSQL",
+            "name": "Rockolify",
+            "connectString": "postgresql://postgres.kishocmtpygsaaggcesc:&2&fU&W5h4tk@aws-1-us-east-1.pooler.supabase.com:5432/postgres"
+        }
+    ]
+}

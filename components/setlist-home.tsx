@@ -50,7 +50,7 @@ function BrandHeader({ isSignedIn, displayName, onSignOut }: { isSignedIn: boole
           </button>
         </div>
       ) : (
-        <Link href="/login?next=%2F" className="rounded-full border border-white/[0.09] px-4 py-2 text-xs font-semibold text-white/70 transition hover:border-[#d4ff4f]/40 hover:text-[#d4ff4f]">Host a room</Link>
+        <Link href="/login?next=%2F" className="rounded-full border border-white/[0.09] px-4 py-2 text-xs font-semibold text-white/70 transition hover:border-[#d4ff4f]/40 hover:text-[#d4ff4f]">Create party</Link>
       )}
     </header>
   )
@@ -84,21 +84,49 @@ function JoinRoomForm() {
     }
   }
 
-  function handleSubmit(event: FormEvent<HTMLFormElement>) {
+  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    const token = extractInviteToken(inviteInput)
-    if (!token) {
-      setError('Paste a valid SETLIST invite link or room code.')
+    const trimmed = inviteInput.trim()
+    const token = extractInviteToken(trimmed)
+
+    if (token) {
+      setError('')
+      setIsJoining(true)
+      router.push(`/room/${token}`)
       return
     }
+
+    const code = trimmed.toUpperCase().replace(/[^A-Z0-9]/g, '')
+    if (!/^[A-Z0-9]{6,10}$/.test(code)) {
+      setError('Enter a valid party code or invite link.')
+      return
+    }
+
     setError('')
     setIsJoining(true)
-    router.push(`/room/${token}`)
+
+    try {
+      const response = await fetch('/api/rooms/resolve', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ code }),
+      })
+      const result = await response.json().catch(() => null) as { inviteToken?: string; error?: string } | null
+
+      if (!response.ok || !result?.inviteToken) {
+        throw new Error(result?.error || 'That party code could not be found.')
+      }
+
+      router.push(`/room/${result.inviteToken}`)
+    } catch (joinError) {
+      setError(joinError instanceof Error ? joinError.message : 'That party code could not be found.')
+      setIsJoining(false)
+    }
   }
 
   return (
     <form onSubmit={handleSubmit} className="rounded-[22px] border border-white/[0.09] bg-[#11120f] p-5 sm:p-6">
-      <label htmlFor="room-invite" className="mb-2 block text-[10px] font-semibold uppercase tracking-[0.16em] text-white/65">Have an invite?</label>
+      <label htmlFor="room-invite" className="mb-2 block text-[10px] font-semibold uppercase tracking-[0.16em] text-white/65">Join a party</label>
       <div className="flex flex-col gap-2 sm:flex-row">
         <input
           id="room-invite"
@@ -108,7 +136,7 @@ function JoinRoomForm() {
           autoComplete="url"
           inputMode="url"
           maxLength={300}
-          placeholder="Paste an invite link or room code"
+          placeholder="Enter party code or invite link"
           aria-invalid={Boolean(error)}
           aria-describedby={error ? 'invite-error' : undefined}
           className="h-12 min-w-0 flex-1 rounded-xl border border-white/[0.09] bg-white/[0.035] px-4 text-sm text-white outline-none transition placeholder:text-white/65 focus:border-[#d4ff4f]/50 focus:ring-2 focus:ring-[#d4ff4f]/20"
@@ -118,7 +146,7 @@ function JoinRoomForm() {
         </Button>
       </div>
       <p id="invite-error" role="status" aria-live="polite" className={`mt-2 min-h-5 text-xs ${error ? 'text-[#ff9d88]' : 'text-white/65'}`}>
-        {error || 'Guests can join with a link. No account needed.'}
+        {error || 'Guests can join with a party code or QR. No account needed.'}
       </p>
     </form>
   )
@@ -156,7 +184,7 @@ function CreateRoomForm({ displayName }: { displayName: string }) {
       <div className="mb-5 flex items-start gap-3">
         <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-[#d4ff4f] text-[#11120f]"><Disc3 size={20} /></span>
         <div>
-          <h2 className="text-base font-semibold tracking-[-0.03em]">Start a room</h2>
+          <h2 className="text-base font-semibold tracking-[-0.03em]">Start a party</h2>
           <p className="mt-1 text-xs leading-5 text-white/65">Name the moment. Your invite link comes next.</p>
         </div>
       </div>
@@ -172,7 +200,7 @@ function CreateRoomForm({ displayName }: { displayName: string }) {
         className="h-12 w-full rounded-xl border border-white/[0.09] bg-[#0b0c09] px-4 text-sm text-white outline-none transition placeholder:text-white/65 focus:border-[#d4ff4f]/50 focus:ring-2 focus:ring-[#d4ff4f]/20"
       />
       <Button type="submit" disabled={isCreating} className="mt-4 h-12 w-full rounded-xl bg-[#d4ff4f] font-bold text-[#15170f] hover:bg-[#e1ff83]">
-        {isCreating ? 'Setting the room…' : 'Create room'} <ArrowRight data-icon="inline-end" />
+        {isCreating ? 'Creating party…' : 'Create party'} <ArrowRight data-icon="inline-end" />
       </Button>
       <p role="status" aria-live="polite" className={`mt-3 min-h-5 text-xs ${error ? 'text-[#ff9d88]' : 'text-white/65'}`}>
         {error || `Hosting as ${displayName}`}
@@ -255,8 +283,8 @@ export function SetlistHome({ isSignedIn, displayName, rooms, roomLoadFailed = f
             <h1 className="text-balance text-[clamp(3.5rem,9vw,6.2rem)] font-semibold leading-[0.9] tracking-[-0.08em]">One room.<br />Everyone&apos;s <span className="text-[#d4ff4f]">soundtrack.</span></h1>
             <p className="mt-7 max-w-[440px] text-[15px] leading-7 text-white/65 sm:text-base">Make a listening room for your people. Share the invite, see who&apos;s there, and let the group set the mood.</p>
             <div className="mt-8 flex flex-col gap-3 sm:flex-row sm:items-center">
-              <Link href="/login?next=%2F" className="inline-flex h-12 items-center justify-center gap-2 rounded-xl bg-[#d4ff4f] px-5 text-sm font-bold text-[#15170f] transition hover:-translate-y-0.5 hover:bg-[#e1ff83] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white focus-visible:ring-offset-2 focus-visible:ring-offset-[#090a08]">Host a room <ArrowRight size={17} /></Link>
-              <span className="text-xs text-white/65">Email sign-in for hosts. Guests join by link.</span>
+              <Link href="/login?next=%2F" className="inline-flex h-12 items-center justify-center gap-2 rounded-xl bg-[#d4ff4f] px-5 text-sm font-bold text-[#15170f] transition hover:-translate-y-0.5 hover:bg-[#e1ff83] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white focus-visible:ring-offset-2 focus-visible:ring-offset-[#090a08]">Create a party <ArrowRight size={17} /></Link>
+              <span className="text-xs text-white/65">Spotify sign-in for hosts. Guests join with a code.</span>
             </div>
             <div className="mt-8 flex items-center gap-3 text-xs text-white/65"><span className="flex -space-x-2"><span className="grid size-7 place-items-center rounded-full border-2 border-[#090a08] bg-[#343829]"><Music2 size={12} /></span><span className="grid size-7 place-items-center rounded-full border-2 border-[#090a08] bg-[#282f25]"><Users size={12} /></span><span className="grid size-7 place-items-center rounded-full border-2 border-[#090a08] bg-[#39352a]"><Check size={12} /></span></span><span>Built for the group chat with good taste.</span></div>
           </div>

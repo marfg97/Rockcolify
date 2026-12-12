@@ -4,7 +4,6 @@ import { useEffect, useMemo, useState, type FormEvent, type KeyboardEvent } from
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { ArrowLeft, ArrowRight, Check, Copy, DoorOpen, LoaderCircle, Music2, Users, Waves } from 'lucide-react'
-import { Button } from '@/components/ui/button'
 import { createClient } from '@/lib/superbase/client'
 import {
   closeRoom,
@@ -18,6 +17,8 @@ import {
   type RoomRecord,
   type RoomStatus,
 } from '@/lib/setlist/rooms'
+import QRCode from 'qrcode'
+import { Button } from '@/components/ui/button'
 
 type SetlistRoomProps = {
   inviteToken: string
@@ -46,6 +47,7 @@ export function SetlistRoom({ inviteToken, initialDisplayName }: SetlistRoomProp
   const [notice, setNotice] = useState('')
   const [onlineIds, setOnlineIds] = useState<Set<string>>(new Set())
   const [copied, setCopied] = useState(false)
+  const [qrDataUrl, setQrDataUrl] = useState('')
 
   function guardComposition(event: KeyboardEvent<HTMLInputElement>) {
     if (event.key === 'Enter' && (event.nativeEvent.isComposing || event.keyCode === 229)) {
@@ -73,6 +75,16 @@ export function SetlistRoom({ inviteToken, initialDisplayName }: SetlistRoomProp
       setIsJoining(false)
     }
   }
+
+  useEffect(() => {
+    if (!room) return
+    const inviteUrl = `${window.location.origin}/room/${room.invite_token}`
+    void QRCode.toDataURL(inviteUrl, {
+      width: 320,
+      margin: 2,
+      color: { dark: '#11120f', light: '#f5f5ef' },
+    }).then(setQrDataUrl).catch(() => setQrDataUrl(''))
+  }, [room?.id, room?.invite_token])
 
   useEffect(() => {
     if (!room || !userId) return
@@ -233,13 +245,22 @@ export function SetlistRoom({ inviteToken, initialDisplayName }: SetlistRoomProp
               <p className="mt-4 text-sm leading-6 text-white/65">You&apos;re in. Invite your people and see who&apos;s here.</p>
               {room?.status === 'active' && (
                 <div className="mt-7 rounded-[20px] border border-white/[0.08] bg-[#0b0c09] p-4 sm:p-5">
-                  <div className="mb-3 flex items-center justify-between gap-3">
-                    <div><p className="text-[10px] font-semibold uppercase tracking-[0.15em] text-white/65">Private invite</p><p className="mt-1 text-xs text-white/50">Anyone with this link can join.</p></div>
+                  <div className="mb-4 flex items-center justify-between gap-3">
+                    <div><p className="text-[10px] font-semibold uppercase tracking-[0.15em] text-white/65">Party invite</p><p className="mt-1 text-xs text-white/50">No account needed to join.</p></div>
                     <Button type="button" onClick={copyInvite} className="h-10 shrink-0 rounded-xl bg-[#d4ff4f] px-3.5 text-xs font-bold text-[#15170f] hover:bg-[#e1ff83]">
                       {copied ? <Check data-icon="inline-start" /> : <Copy data-icon="inline-start" />}{copied ? 'Copied' : 'Copy link'}
                     </Button>
                   </div>
-                  <code className="block truncate rounded-lg border border-white/[0.06] bg-white/[0.025] px-3 py-2.5 text-[11px] text-white/65">{typeof window !== 'undefined' ? `${window.location.origin}/room/${room?.invite_token}` : ''}</code>
+                  <div className="grid gap-4 sm:grid-cols-[minmax(0,1fr)_150px] sm:items-center">
+                    <div>
+                      <p className="text-[10px] font-semibold uppercase tracking-[0.15em] text-white/65">Party code</p>
+                      <code className="mt-2 block rounded-xl border border-[#d4ff4f]/20 bg-[#d4ff4f]/[0.06] px-4 py-4 text-center text-2xl font-bold tracking-[0.22em] text-[#d4ff4f]">{room.code || 'Generating…'}</code>
+                      <code className="mt-3 block truncate rounded-lg border border-white/[0.06] bg-white/[0.025] px-3 py-2.5 text-[11px] text-white/65">{typeof window !== 'undefined' ? `${window.location.origin}/room/${room?.invite_token}` : ''}</code>
+                    </div>
+                    {qrDataUrl && (
+                      <img src={qrDataUrl} alt="QR code to join this party" className="mx-auto size-[150px] rounded-xl border border-white/10 bg-[#f5f5ef] p-2" />
+                    )}
+                  </div>
                 </div>
               )}
               <div role="status" aria-live="polite" className={`mt-4 min-h-5 text-xs ${error ? 'text-[#ff9d88]' : 'text-white/65'}`}>{error || notice}</div>
