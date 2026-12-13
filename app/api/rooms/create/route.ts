@@ -34,8 +34,8 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: 'Room setup is incomplete.' }, { status: 500 })
   }
 
-  const serviceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY
-  const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL
+  const serviceRoleKey = process.env.SUPABASE_SECRET_KEY ?? process.env.SUPABASE_SERVICE_ROLE_KEY
+  const supabaseUrl = process.env.SUPABASE_URL ?? process.env.NEXT_PUBLIC_SUPABASE_URL
 
   if (!serviceRoleKey || !supabaseUrl) {
     return NextResponse.json({ error: 'Server credentials are missing.' }, { status: 500 })

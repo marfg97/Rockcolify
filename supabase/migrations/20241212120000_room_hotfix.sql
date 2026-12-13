@@ -18,6 +18,9 @@ create table if not exists public.room_members (
   left_at timestamptz
 );
 
+create unique index if not exists room_members_one_active_user
+  on public.room_members(room_id,user_id) ;
+
 create table if not exists public.guests (
   id uuid primary key default gen_random_uuid(),
   room_id uuid not null references public.rooms(id) on delete cascade,
@@ -58,9 +61,6 @@ alter table public.hosts
   add column if not exists user_id uuid,
   add column if not exists updated_at timestamptz default now();
 
-create unique index if not exists room_members_one_active_user
-  on public.room_members(room_id,user_id) where left_at is null;
-
 create or replace function public.join_room_by_invite(p_invite_token uuid,p_display_name text)
 returns table(room_id uuid,room_name text,room_status text,member_role text)
 language plpgsql security definer
@@ -86,12 +86,23 @@ begin
   v_user := auth.uid();
   if v_user is null then raise exception 'AUTH_REQUIRED'; end if;
 
-  insert into public.room_members(room_id,user_id,display_name,role)
-  values(v_room.id,v_user,btrim(p_display_name),
-    case when v_room.owner_user_id=v_user then 'OWNER' else 'MEMBER' end)
-  on conflict (room_id,user_id) where left_at is null
-  do update set display_name=excluded.display_name
-  returning public.room_members.role into v_role;
+   -- Verificar si el miembro ya está activo en la sala
+  select rm.role into v_role
+  from public.room_members rm
+  where rm.room_id = v_room.id and rm.user_id = v_user and rm.left_at is null;
+
+  if found then
+    -- Si ya está activo, solo actualizamos su nombre
+    update public.room_members
+    set display_name = btrim(p_display_name)
+    where room_id = v_room.id and user_id = v_user and left_at is null;
+  else
+    -- Si no está activo, lo insertamos
+    insert into public.room_members(room_id, user_id, display_name, role)
+    values (v_room.id, v_user, btrim(p_display_name),
+      case when v_room.owner_user_id = v_user then 'OWNER' else 'MEMBER' end)
+    returning role into v_role;
+  end if;
 
   insert into public.guests(room_id,user_id,nickname,joined_at)
   values(v_room.id,v_user,btrim(p_display_name),now())
