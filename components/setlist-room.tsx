@@ -19,6 +19,7 @@ import {
 } from '@/lib/setlist/rooms'
 import QRCode from 'qrcode'
 import { Button } from '@/components/ui/button'
+import { RoomSpotify } from '@/components/room-spotify'
 
 type SetlistRoomProps = {
   inviteToken: string
@@ -75,6 +76,31 @@ export function SetlistRoom({ inviteToken, initialDisplayName }: SetlistRoomProp
       setIsJoining(false)
     }
   }
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || new URLSearchParams(window.location.search).get('spotify') !== 'connected') return
+
+    let active = true
+    setIsJoining(true)
+    void joinRoomByInvite(inviteToken, initialDisplayName || 'Host')
+      .then(async (result) => {
+        const view = await loadRoomView(result.roomId)
+        if (!active) return
+        setRoom(view.room)
+        setMembers(view.members)
+        setRole(result.role)
+        setUserId(result.userId)
+        window.history.replaceState({}, '', window.location.pathname)
+      })
+      .catch((joinError) => {
+        if (active) setError(joinError instanceof Error ? joinError.message : 'We could not reopen your room.')
+      })
+      .finally(() => {
+        if (active) setIsJoining(false)
+      })
+
+    return () => { active = false }
+  }, [inviteToken, initialDisplayName])
 
   useEffect(() => {
     if (!room) return
@@ -263,6 +289,7 @@ export function SetlistRoom({ inviteToken, initialDisplayName }: SetlistRoomProp
                   </div>
                 </div>
               )}
+              {room?.status === 'active' && role && <RoomSpotify roomId={room.id} inviteToken={inviteToken} role={role} />}
               <div role="status" aria-live="polite" className={`mt-4 min-h-5 text-xs ${error ? 'text-[#ff9d88]' : 'text-white/65'}`}>{error || notice}</div>
               <div className="mt-4 flex flex-col gap-3 sm:flex-row">
                 {role === 'owner' && room?.status === 'active' ? (
