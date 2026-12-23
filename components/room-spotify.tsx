@@ -133,7 +133,12 @@ export function RoomSpotify({ roomId, inviteToken, role }: RoomSpotifyProps) {
       if (linkError) throw linkError
       if (data.url) window.location.assign(data.url)
     } catch (connectError) {
-      setError(connectError instanceof Error ? connectError.message : 'Spotify could not be connected.')
+      const message = connectError instanceof Error ? connectError.message : ''
+      if (message.toLowerCase().includes('404') || message.toLowerCase().includes('provider')) {
+        setError('Spotify is not available for identity linking. Enable Spotify in Supabase Auth and allow manual identity linking, then retry.')
+      } else {
+        setError(message || 'Spotify could not be connected.')
+      }
       setIsConnecting(false)
     }
   }
