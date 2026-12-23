@@ -23,6 +23,15 @@ type SpotifyTrack = {
 
 type SpotifyDevice = { id: string; name: string; type: string; is_active: boolean }
 type QueuedTrack = { id: string; name: string; artists: string[]; imageUrl: string | null }
+type RoomQueueItem = {
+  id: string
+  spotify_track_id: string
+  spotify_uri: string
+  track_name: string
+  artist_names: string[]
+  album_name: string | null
+  image_url: string | null
+}
 type PlaybackState = { is_playing?: boolean; item?: { name?: string; artists?: Array<{ name: string }> } } | null
 
 const spotifyScopes = 'user-read-playback-state user-modify-playback-state user-read-currently-playing'
@@ -40,6 +49,7 @@ export function RoomSpotify({ roomId, inviteToken, role }: RoomSpotifyProps) {
   const [tracks, setTracks] = useState<SpotifyTrack[]>([])
   const [devices, setDevices] = useState<SpotifyDevice[]>([])
   const [queue, setQueue] = useState<QueuedTrack[]>([])
+  const [roomQueue, setRoomQueue] = useState<RoomQueueItem[]>([])
   const [playback, setPlayback] = useState<PlaybackState>(null)
   const [selectedDevice, setSelectedDevice] = useState('')
   const [busyTrack, setBusyTrack] = useState('')
@@ -48,19 +58,23 @@ export function RoomSpotify({ roomId, inviteToken, role }: RoomSpotifyProps) {
   const [notice, setNotice] = useState('')
 
   async function loadPlayback() {
-    const [stateResponse, queueResponse] = await Promise.all([
+    const [stateResponse, queueResponse, roomQueueResponse] = await Promise.all([
       fetch(`/api/rooms/${roomId}/spotify?action=state`, { cache: 'no-store' }),
       fetch(`/api/rooms/${roomId}/spotify?action=queue`, { cache: 'no-store' }),
+      fetch(`/api/rooms/${roomId}/queue`, { cache: 'no-store' }),
     ])
     if (!stateResponse.ok) throw new Error(await readError(stateResponse, 'Spotify status could not be loaded.'))
     if (!queueResponse.ok) throw new Error(await readError(queueResponse, 'Spotify queue could not be loaded.'))
-    const [result, queueResult] = await Promise.all([
+    if (!roomQueueResponse.ok) throw new Error(await readError(roomQueueResponse, 'Room queue could not be loaded.'))
+    const [result, queueResult, roomQueueResult] = await Promise.all([
       stateResponse.json() as Promise<{ playback: PlaybackState; devices: SpotifyDevice[] }>,
       queueResponse.json() as Promise<{ queue: QueuedTrack[] }>,
+      roomQueueResponse.json() as Promise<{ queue: RoomQueueItem[] }>,
     ])
     setPlayback(result.playback)
     setDevices(result.devices)
     setQueue(queueResult.queue)
+    setRoomQueue(roomQueueResult.queue)
     setSelectedDevice((current) => current || result.devices.find((device) => device.is_active)?.id || '')
   }
 
@@ -126,7 +140,7 @@ export function RoomSpotify({ roomId, inviteToken, role }: RoomSpotifyProps) {
     try {
       const redirectTo = new URL('/auth/callback', window.location.origin)
       redirectTo.searchParams.set('next', `/room/${inviteToken}?spotify=connected`)
-      const { data, error: linkError } = await createClient().auth.linkIdentity({
+      const { data, error: linkError } = await createClient().auth.signInWithOAuth({
         provider: 'spotify',
         options: { scopes: spotifyScopes, redirectTo: redirectTo.toString() },
       })
@@ -148,13 +162,30 @@ export function RoomSpotify({ roomId, inviteToken, role }: RoomSpotifyProps) {
     setError('')
     setNotice('')
     try {
+      const roomQueueResponse = await fetch(`/api/rooms/${roomId}/queue`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          id: track.id,
+          uri: track.uri,
+          name: track.name,
+          artists: track.artists,
+          album: track.album,
+          imageUrl: track.imageUrl,
+        }),
+      })
+      if (!roomQueueResponse.ok) throw new Error(await readError(roomQueueResponse, 'This song could not be added to the room queue.'))
+
       const response = await fetch(`/api/rooms/${roomId}/spotify`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ action: 'queue', uri: track.uri, deviceId: selectedDevice || undefined }),
       })
-      if (!response.ok) throw new Error(await readError(response, 'This song could not be added to the queue.'))
-      setNotice(`Added “${track.name}” to the queue.`)
+      if (!response.ok) {
+        setNotice(`Added “${track.name}” to the room queue. Spotify will play it when the host’s device is available.`)
+      } else {
+        setNotice(`Added “${track.name}” to the room and Spotify queues.`)
+      }
       await loadPlayback()
     } catch (queueError) {
       setError(queueError instanceof Error ? queueError.message : 'This song could not be added to the queue.')
@@ -247,6 +278,15 @@ export function RoomSpotify({ roomId, inviteToken, role }: RoomSpotifyProps) {
               {queue.slice(0, 8).map((track, index) => <li key={`${track.id}-${index}`} className="flex items-center gap-2.5 rounded-lg px-1.5 py-1.5">
                 {track.imageUrl ? <img src={track.imageUrl} alt="" className="size-7 rounded object-cover" /> : <span className="grid size-7 place-items-center rounded bg-white/[0.06] text-white/40"><Disc3 size={13} /></span>}
                 <span className="min-w-0"><span className="block truncate text-[11px] text-white/75">{track.name}</span><span className="mt-0.5 block truncate text-[9px] text-white/45">{track.artists.join(', ')}</span></span>
+              </li>)}
+            </ul>
+          </div>}
+          {roomQueue.length > 0 && <div className="mt-4 border-t border-white/[0.07] pt-3">
+            <p className="mb-2 text-[10px] font-semibold uppercase tracking-[0.13em] text-white/50">Room queue · {roomQueue.length}</p>
+            <ul className="flex max-h-40 flex-col gap-1 overflow-y-auto">
+              {roomQueue.slice(0, 12).map((track) => <li key={track.id} className="flex items-center gap-2.5 rounded-lg px-1.5 py-1.5">
+                {track.image_url ? <img src={track.image_url} alt="" className="size-7 rounded object-cover" /> : <span className="grid size-7 place-items-center rounded bg-white/[0.06] text-white/40"><Disc3 size={13} /></span>}
+                <span className="min-w-0"><span className="block truncate text-[11px] text-white/75">{track.track_name}</span><span className="mt-0.5 block truncate text-[9px] text-white/45">{track.artist_names.join(', ')}</span></span>
               </li>)}
             </ul>
           </div>}

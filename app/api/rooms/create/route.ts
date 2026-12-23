@@ -19,6 +19,28 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: 'Sign in before creating a room.' }, { status: 401 })
   }
 
+  const serviceRoleKey = process.env.SUPABASE_SECRET_KEY ?? process.env.SUPABASE_SERVICE_ROLE_KEY
+  const supabaseUrl = process.env.SUPABASE_URL ?? process.env.NEXT_PUBLIC_SUPABASE_URL
+  if (!serviceRoleKey || !supabaseUrl) {
+    return NextResponse.json({ error: 'Server credentials are missing.' }, { status: 500 })
+  }
+
+  const admin = createClient(supabaseUrl, serviceRoleKey, {
+    auth: { persistSession: false, autoRefreshToken: false },
+  })
+  const { count, error: countError } = await admin
+    .from('rooms')
+    .select('id', { count: 'exact', head: true })
+    .eq('owner_user_id', user.id)
+    .eq('status', 'active')
+
+  if (countError) {
+    return NextResponse.json({ error: 'We could not verify room limits.' }, { status: 500 })
+  }
+  if ((count ?? 0) >= 3) {
+    return NextResponse.json({ error: 'You can have up to 3 active rooms. Close one before creating another.' }, { status: 409 })
+  }
+
   const { data, error } = await supabase.rpc('create_room', {
     p_name: name,
     p_display_name: displayName,
@@ -34,15 +56,6 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: 'Room setup is incomplete.' }, { status: 500 })
   }
 
-  const serviceRoleKey = process.env.SUPABASE_SECRET_KEY ?? process.env.SUPABASE_SERVICE_ROLE_KEY
-  const supabaseUrl = process.env.SUPABASE_URL ?? process.env.NEXT_PUBLIC_SUPABASE_URL
-  if (!serviceRoleKey || !supabaseUrl) {
-    return NextResponse.json({ error: 'Server credentials are missing.' }, { status: 500 })
-  }
-
-  const admin = createClient(supabaseUrl, serviceRoleKey, {
-    auth: { persistSession: false, autoRefreshToken: false },
-  })
   const code = crypto.randomUUID().replaceAll('-', '').slice(0, 8).toUpperCase()
   const { data: host } = await admin.from('hosts').select('id').eq('user_id', user.id).maybeSingle()
   const { error: roomError } = await admin

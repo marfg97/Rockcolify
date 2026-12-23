@@ -36,7 +36,10 @@ type InviteResult = {
 
 export function SetlistRoom({ inviteToken, initialDisplayName }: SetlistRoomProps) {
   const router = useRouter()
-  const [displayName, setDisplayName] = useState(initialDisplayName)
+  const [displayName, setDisplayName] = useState(() => {
+    if (typeof window === 'undefined') return initialDisplayName
+    return window.localStorage.getItem('setlist-display-name')?.trim().slice(0, 40) || initialDisplayName
+  })
   const [room, setRoom] = useState<RoomRecord | null>(null)
   const [members, setMembers] = useState<RoomMember[]>([])
   const [userId, setUserId] = useState('')
@@ -64,6 +67,7 @@ export function SetlistRoom({ inviteToken, initialDisplayName }: SetlistRoomProp
     setIsJoining(true)
 
     try {
+      window.localStorage.setItem('setlist-display-name', displayName.trim())
       const result: InviteResult = await joinRoomByInvite(inviteToken, displayName)
       const view = await loadRoomView(result.roomId)
       setRoom(view.room)
@@ -101,6 +105,30 @@ export function SetlistRoom({ inviteToken, initialDisplayName }: SetlistRoomProp
 
     return () => { active = false }
   }, [inviteToken, initialDisplayName])
+
+  useEffect(() => {
+    if (room || !displayName.trim() || !tokenIsValid) return
+
+    let active = true
+    setIsJoining(true)
+    void joinRoomByInvite(inviteToken, displayName)
+      .then(async (result) => {
+        const view = await loadRoomView(result.roomId)
+        if (!active) return
+        setRoom(view.room)
+        setMembers(view.members)
+        setRole(result.role)
+        setUserId(result.userId)
+      })
+      .catch((joinError) => {
+        if (active) setError(joinError instanceof Error ? joinError.message : 'We could not join that room.')
+      })
+      .finally(() => {
+        if (active) setIsJoining(false)
+      })
+
+    return () => { active = false }
+  }, [])
 
   useEffect(() => {
     if (!room) return

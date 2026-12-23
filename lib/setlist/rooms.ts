@@ -81,11 +81,7 @@ export async function joinRoomByInvite(inviteToken: string, displayName: string)
 
   const supabase = createClient()
   const { data: userData, error: userError } = await supabase.auth.getUser()
-  if (userError) {
-    throw new Error('We could not verify your session. Please refresh and try again.')
-  }
-
-  let userId: string | undefined = userData.user?.id
+  let userId: string | undefined = userError ? undefined : userData.user?.id
   if (!userId) {
     const { data, error } = await supabase.auth.signInAnonymously({
       options: { data: { display_name: displayName.trim() } },
